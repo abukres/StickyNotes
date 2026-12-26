@@ -6,8 +6,8 @@ Sticky Notes lives in the Windows system tray and gives you lightweight, always-
 
 ## Features
 
-- **System tray app** – runs quietly in the system tray. Left-click the tray icon or choose **New note** to open a note; the app keeps running when notes are closed.
-- **Multiple notes** – open as many notes as you want with `Ctrl+N` or from the tray menu. New notes cascade slightly down and to the right so they are easy to spot.
+- **System tray app** – runs quietly in the system tray. Left-click the tray icon or choose **New note** to open a note; the app keeps running when notes are closed. The tray menu also includes **Support**, which opens the project page on GitHub.
+- **Multiple notes** – open as many notes as you want with `Ctrl+N`, the system-wide `Alt+N` shortcut, or from the tray menu. New notes cascade slightly down and to the right so they are easy to spot.
 - **Resizable and remembered** – drag any edge or corner to resize a note. The last size is saved and reused for new notes, even after restarting the app.
 - **Markdown rendering** – type or paste Markdown and it is detected and rendered automatically: headings, **bold**, *italic*, ~~strikethrough~~, `inline code`, fenced code blocks, lists and task lists, blockquotes, horizontal rules, links, images, and tables. Plain text stays plain text.
 - **Always on top** – press `Alt+T` to toggle always-on-top for the current note. A dark rectangle appears in the top-left corner while always-on-top is active.
@@ -19,6 +19,7 @@ Sticky Notes lives in the Windows system tray and gives you lightweight, always-
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+N` | Open a new note |
+| `Alt+N` | Open a new note from anywhere (global shortcut) |
 | `Alt+T` | Toggle always-on-top for the current note |
 | `Ctrl+E` | Toggle between rendered Markdown and raw Markdown editing |
 | Double-click | Toggle between rendered and raw Markdown editing |

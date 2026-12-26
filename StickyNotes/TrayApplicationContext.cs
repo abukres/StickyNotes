@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Diagnostics;
+
 namespace StickyNotes;
 
 /// <summary>
@@ -6,6 +9,8 @@ namespace StickyNotes;
 /// </summary>
 internal sealed class TrayApplicationContext : ApplicationContext
 {
+    internal const string SupportUrl = "https://github.com/abukres/StickyNotes";
+
     private const int CascadeOffset = 28;
 
     private readonly NoteSettings _settings;
@@ -13,6 +18,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _closeAllItem;
+    private readonly GlobalHotKey _newNoteHotKey;
     private readonly List<NoteForm> _notes = new();
     private int _cascadeStep;
 
@@ -20,10 +26,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         _settings = SettingsStore.Load();
 
-        var newNoteItem = new ToolStripMenuItem("&New note");
+        var newNoteItem = new ToolStripMenuItem("&New note (Alt+N)");
         newNoteItem.Click += (_, _) => OpenNote();
         _closeAllItem = new ToolStripMenuItem("Close &all notes");
         _closeAllItem.Click += (_, _) => CloseAllNotes();
+        var supportItem = new ToolStripMenuItem("&Support");
+        supportItem.Click += (_, _) => OpenSupport();
         var exitItem = new ToolStripMenuItem("E&xit");
         exitItem.Click += (_, _) => ExitApplication();
 
@@ -32,6 +40,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             newNoteItem,
             _closeAllItem,
+            new ToolStripSeparator(),
+            supportItem,
             new ToolStripSeparator(),
             exitItem,
         });
@@ -45,6 +55,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
             Visible = true,
         };
         _notifyIcon.MouseClick += OnNotifyIconMouseClick;
+
+        _newNoteHotKey = new GlobalHotKey(HotKeyModifiers.Alt, Keys.N, OpenNote);
 
         UpdateMenu();
         OpenNote();
@@ -116,6 +128,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
         return new Point(x, y);
     }
 
+    private static void OpenSupport()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(SupportUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ObjectDisposedException)
+        {
+            // Opening the support page is non-critical; ignore shell failures.
+        }
+    }
+
     private void CloseAllNotes()
     {
         foreach (NoteForm note in _notes.ToArray())
@@ -140,6 +164,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (disposing)
         {
+            _newNoteHotKey.Dispose();
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _menu.Dispose();

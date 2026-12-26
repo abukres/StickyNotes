@@ -496,6 +496,12 @@ internal sealed class NoteForm : Form
             return true;
         }
 
+        if (keyData == (Keys.Alt | Keys.N))
+        {
+            _newNoteRequested?.Invoke();
+            return true;
+        }
+
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
