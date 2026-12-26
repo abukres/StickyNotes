@@ -98,6 +98,7 @@ internal sealed class NoteForm : Form
             WordWrap = true,
         };
         _editor.PasteRequested += (_, _) => PasteFromClipboard();
+        _editor.ToggleRenderModeRequested += (_, _) => ToggleRenderMode();
         _editor.LinkClicked += (_, e) => OpenLink(e.LinkText);
         _editor.MouseDown += OnEditorMouseDown;
         _editor.TextChanged += OnEditorTextChanged;
