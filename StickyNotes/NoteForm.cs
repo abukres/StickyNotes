@@ -183,6 +183,13 @@ internal sealed class NoteForm : Form
         TaskbarButton.Show(Handle);
     }
 
+    internal void BringToForeground()
+    {
+        WindowActivation.BringToForeground(Handle);
+        Activate();
+        _editor.Focus();
+    }
+
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);

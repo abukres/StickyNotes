@@ -78,6 +78,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notes.Add(note);
         UpdateMenu();
         note.Show();
+        note.BringToForeground();
     }
 
     private void OnNoteClosed(object? sender, FormClosedEventArgs e)

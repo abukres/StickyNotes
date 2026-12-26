@@ -8,7 +8,10 @@ namespace StickyNotes;
 /// </summary>
 internal static class TaskbarButton
 {
+    [ThreadStatic]
     private static ITaskbarList? _taskbarList;
+
+    [ThreadStatic]
     private static bool _initialized;
 
     public static void Show(IntPtr windowHandle)
