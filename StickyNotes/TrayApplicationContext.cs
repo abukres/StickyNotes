@@ -19,6 +19,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _closeAllItem;
     private readonly GlobalHotKey _newNoteHotKey;
+    private readonly SingleInstanceListener _instanceListener;
     private readonly List<NoteForm> _notes = new();
     private int _cascadeStep;
 
@@ -60,6 +61,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon.MouseClick += OnNotifyIconMouseClick;
 
         _newNoteHotKey = new GlobalHotKey(HotKeyModifiers.Alt, Keys.N, OpenNote);
+        _instanceListener = new SingleInstanceListener(OpenNote);
 
         UpdateMenu();
         OpenNote();
@@ -170,6 +172,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (disposing)
         {
             _newNoteHotKey.Dispose();
+            _instanceListener.Dispose();
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _menu.Dispose();

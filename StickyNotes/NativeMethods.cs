@@ -11,6 +11,7 @@ internal static class NativeMethods
     public const int WM_HOTKEY = 0x0312;
 
     public const uint MOD_NOREPEAT = 0x4000;
+    public const int HWND_BROADCAST = 0xFFFF;
 
     public const int SW_RESTORE = 9;
 
@@ -69,4 +70,11 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint RegisterWindowMessage(string message);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 }
