@@ -38,7 +38,7 @@ public class NoteEditorBehaviorTests
     }
 
     [Fact]
-    public void TypedMarkdown_AutoRendersAfterPause()
+    public void TypedMarkdown_StaysPlainTextUntilCtrlE()
     {
         var result = UiThread.Run(() =>
         {
@@ -49,20 +49,28 @@ public class NoteEditorBehaviorTests
             var editor = Assert.IsType<NoteEditor>(form.Controls[0]);
             _ = editor.Handle;
 
-            editor.Text = "**Changes**";
+            editor.Text = "- ";
+            PumpFor(900);
+            bool readOnlyAfterDashSpace = editor.ReadOnly;
+            string textAfterDashSpace = editor.Text;
 
-            long deadline = Environment.TickCount64 + 3000;
-            while (Environment.TickCount64 < deadline && !editor.ReadOnly)
-            {
-                Application.DoEvents();
-                Thread.Sleep(20);
-            }
+            editor.AppendText("item");
+            PumpFor(900);
+            bool readOnlyAfterTyping = editor.ReadOnly;
+            string textAfterTyping = editor.Text;
 
-            return (editor.ReadOnly, editor.Text.Trim());
+            bool handled = PressCtrlE(editor);
+            return (readOnlyAfterDashSpace, textAfterDashSpace, readOnlyAfterTyping, textAfterTyping,
+                handled, editor.ReadOnly, editor.Text);
         });
 
+        Assert.False(result.readOnlyAfterDashSpace);
+        Assert.Equal("- ", result.textAfterDashSpace);
+        Assert.False(result.readOnlyAfterTyping);
+        Assert.Equal("- item", result.textAfterTyping);
+        Assert.True(result.handled);
         Assert.True(result.ReadOnly);
-        Assert.Equal("Changes", result.Item2);
+        Assert.DoesNotContain("- ", result.Text);
     }
 
     [Fact]
@@ -78,14 +86,7 @@ public class NoteEditorBehaviorTests
             _ = editor.Handle;
 
             editor.Text = "# Title\n\nSome **bold** text";
-
-            long deadline = Environment.TickCount64 + 3000;
-            while (Environment.TickCount64 < deadline && !editor.ReadOnly)
-            {
-                Application.DoEvents();
-                Thread.Sleep(20);
-            }
-
+            Assert.True(PressCtrlE(editor));
             Assert.True(editor.ReadOnly);
 
             editor.SelectAll();
@@ -113,25 +114,14 @@ public class NoteEditorBehaviorTests
             _ = editor.Handle;
 
             editor.Text = "**Changes**";
-
-            long deadline = Environment.TickCount64 + 3000;
-            while (Environment.TickCount64 < deadline && !editor.ReadOnly)
-            {
-                Application.DoEvents();
-                Thread.Sleep(20);
-            }
-
+            Assert.True(PressCtrlE(editor));
             Assert.True(editor.ReadOnly);
 
-            MethodInfo processCmdKey = typeof(NoteEditor)
-                .GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            Message msg = Message.Create(editor.Handle, 0x0100, (IntPtr)0x45, IntPtr.Zero);
-
-            bool handledEdit = (bool)processCmdKey.Invoke(editor, new object[] { msg, Keys.Control | Keys.E })!;
+            bool handledEdit = PressCtrlE(editor);
             string editText = editor.Text;
             bool readOnlyInEditMode = editor.ReadOnly;
 
-            bool handledRender = (bool)processCmdKey.Invoke(editor, new object[] { msg, Keys.Control | Keys.E })!;
+            bool handledRender = PressCtrlE(editor);
             return (handledEdit, readOnlyInEditMode, editText, handledRender, editor.ReadOnly, editor.Text.Trim());
         });
 
@@ -141,5 +131,23 @@ public class NoteEditorBehaviorTests
         Assert.True(result.handledRender);
         Assert.True(result.ReadOnly);
         Assert.Equal("Changes", result.Item6);
+    }
+
+    private static bool PressCtrlE(NoteEditor editor)
+    {
+        MethodInfo processCmdKey = typeof(NoteEditor)
+            .GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Message msg = Message.Create(editor.Handle, 0x0100, (IntPtr)0x45, IntPtr.Zero);
+        return (bool)processCmdKey.Invoke(editor, new object[] { msg, Keys.Control | Keys.E })!;
+    }
+
+    private static void PumpFor(int milliseconds)
+    {
+        long deadline = Environment.TickCount64 + milliseconds;
+        while (Environment.TickCount64 < deadline)
+        {
+            Application.DoEvents();
+            Thread.Sleep(20);
+        }
     }
 }

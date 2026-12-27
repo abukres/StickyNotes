@@ -7,8 +7,8 @@ using StickyNotes.Markdown;
 namespace StickyNotes;
 
 /// <summary>
-/// A single sticky note window: borderless and resizable, it remembers its size and
-/// auto-renders typed or pasted markdown.
+/// A single sticky note window: borderless and resizable, it remembers its size,
+/// pastes plain text with Ctrl+V, and pastes formatted content with Ctrl+Q.
 /// </summary>
 internal sealed class NoteForm : Form
 {
@@ -38,7 +38,6 @@ internal sealed class NoteForm : Form
     private const int LogicalGripDotStep = 3;
     private const int LogicalGripOffset = 5;
     private const int GripDotCount = 3;
-    private const int AutoRenderDelayMs = 550;
 
     private readonly NoteSettings _settings;
     private readonly Action? _newNoteRequested;
@@ -46,16 +45,15 @@ internal sealed class NoteForm : Form
     private readonly NoteEditor _editor;
     private readonly ContextMenuStrip _contextMenu;
     private readonly ToolStripMenuItem _pasteItem;
+    private readonly ToolStripMenuItem _pasteWithFormattingItem;
     private readonly ToolStripMenuItem _copyItem;
     private readonly ToolStripMenuItem _cutItem;
     private readonly ToolStripMenuItem _selectAllItem;
     private readonly ToolStripMenuItem _toggleModeItem;
     private readonly ToolStripMenuItem _alwaysOnTopItem;
-    private readonly System.Windows.Forms.Timer _autoRenderTimer;
 
     private string _source = string.Empty;
     private bool _renderMode;
-    private bool _suppressAutoRender;
     private bool _closeHovered;
     private bool _closePressed;
     private long _lastEditorClickTick;
@@ -98,17 +96,16 @@ internal sealed class NoteForm : Form
             WordWrap = true,
         };
         _editor.PasteRequested += (_, _) => PasteFromClipboard();
+        _editor.PasteWithFormattingRequested += (_, _) => PasteFromClipboardWithFormatting();
         _editor.ToggleRenderModeRequested += (_, _) => ToggleRenderMode();
         _editor.LinkClicked += (_, e) => OpenLink(e.LinkText);
         _editor.MouseDown += OnEditorMouseDown;
-        _editor.TextChanged += OnEditorTextChanged;
         Controls.Add(_editor);
 
-        _autoRenderTimer = new System.Windows.Forms.Timer { Interval = AutoRenderDelayMs };
-        _autoRenderTimer.Tick += OnAutoRenderTick;
-
-        _pasteItem = new ToolStripMenuItem("&Paste");
+        _pasteItem = new ToolStripMenuItem("&Paste (Ctrl+V)");
         _pasteItem.Click += (_, _) => PasteFromClipboard();
+        _pasteWithFormattingItem = new ToolStripMenuItem("Paste with &formatting (Ctrl+Q)");
+        _pasteWithFormattingItem.Click += (_, _) => PasteFromClipboardWithFormatting();
         _copyItem = new ToolStripMenuItem("&Copy");
         _copyItem.Click += (_, _) => _editor.Copy();
         _cutItem = new ToolStripMenuItem("Cu&t");
@@ -119,17 +116,25 @@ internal sealed class NoteForm : Form
         _toggleModeItem.Click += (_, _) => ToggleRenderMode();
         _alwaysOnTopItem = new ToolStripMenuItem("Always on &top (Alt+T)");
         _alwaysOnTopItem.Click += (_, _) => ToggleAlwaysOnTop();
+        var supportItem = new ToolStripMenuItem("&Support");
+        supportItem.Click += (_, _) => TrayApplicationContext.OpenSupport();
+        var helpItem = new ToolStripMenuItem("&Help");
+        helpItem.Click += (_, _) => HelpForm.ShowOrFocus();
 
         _contextMenu = new ContextMenuStrip();
         _contextMenu.Items.AddRange(new ToolStripItem[]
         {
             _pasteItem,
+            _pasteWithFormattingItem,
             _copyItem,
             _cutItem,
             _selectAllItem,
             new ToolStripSeparator(),
             _toggleModeItem,
             _alwaysOnTopItem,
+            new ToolStripSeparator(),
+            supportItem,
+            helpItem,
         });
         _contextMenu.Opening += (_, _) => UpdateContextMenu();
 
@@ -212,8 +217,6 @@ internal sealed class NoteForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        _autoRenderTimer.Stop();
-        _autoRenderTimer.Dispose();
         PersistSize();
         base.OnFormClosed(e);
     }
@@ -540,7 +543,6 @@ internal sealed class NoteForm : Form
 
     private void EnterRenderMode()
     {
-        _autoRenderTimer.Stop();
         _source = NormalizeNewlines(_editor.Text);
         _renderMode = true;
         _editor.ReadOnly = true;
@@ -550,50 +552,22 @@ internal sealed class NoteForm : Form
 
     private void EnterEditMode(bool keepSelectAll = false)
     {
-        _autoRenderTimer.Stop();
-        _suppressAutoRender = true;
-        try
+        _renderMode = false;
+        _editor.ReadOnly = false;
+        _editor.Text = _source;
+        _editor.SelectAll();
+        _editor.SelectionFont = EditorFont;
+        _editor.SelectionColor = TextColor;
+        _editor.SelectionBackColor = BodyColor;
+        if (keepSelectAll)
         {
-            _renderMode = false;
-            _editor.ReadOnly = false;
-            _editor.Text = _source;
             _editor.SelectAll();
-            _editor.SelectionFont = EditorFont;
-            _editor.SelectionColor = TextColor;
-            _editor.SelectionBackColor = BodyColor;
-            if (keepSelectAll)
-            {
-                _editor.SelectAll();
-            }
-            else
-            {
-                _editor.Select(_editor.TextLength, 0);
-                _editor.ScrollToCaret();
-            }
         }
-        finally
+        else
         {
-            _suppressAutoRender = false;
+            _editor.Select(_editor.TextLength, 0);
+            _editor.ScrollToCaret();
         }
-    }
-
-    private void OnEditorTextChanged(object? sender, EventArgs e)
-    {
-        if (_renderMode || _suppressAutoRender) return;
-
-        _autoRenderTimer.Stop();
-        if (MarkdownDetector.LooksLikeMarkdown(_editor.Text))
-        {
-            _autoRenderTimer.Start();
-        }
-    }
-
-    private void OnAutoRenderTick(object? sender, EventArgs e)
-    {
-        _autoRenderTimer.Stop();
-        if (_renderMode || _editor.ReadOnly || _suppressAutoRender) return;
-        if (!MarkdownDetector.LooksLikeMarkdown(_editor.Text)) return;
-        EnterRenderMode();
     }
 
     private void ScrollEditorToTop()
@@ -626,25 +600,77 @@ internal sealed class NoteForm : Form
     {
         string? text = GetClipboardText();
         if (string.IsNullOrEmpty(text)) return;
-        text = NormalizeNewlines(text);
+        InsertPlainText(NormalizeNewlines(text));
+    }
 
-        if (_renderMode)
+    private void PasteFromClipboardWithFormatting()
+    {
+        if (ClipboardHasRichFormatting())
         {
-            _source = text;
-            _editor.Rtf = MarkdownRtfRenderer.ToRtf(_source);
-            ScrollEditorToTop();
+            if (_renderMode)
+            {
+                EnterEditMode();
+            }
+
+            _editor.PasteWithFormatting();
             return;
         }
 
+        string? text = GetClipboardText();
+        if (string.IsNullOrEmpty(text)) return;
+        text = NormalizeNewlines(text);
+
         if (MarkdownDetector.LooksLikeMarkdown(text))
         {
+            if (_renderMode)
+            {
+                _source = text;
+                _editor.Rtf = MarkdownRtfRenderer.ToRtf(_source);
+                ScrollEditorToTop();
+                return;
+            }
+
+            _editor.SelectionFont = EditorFont;
+            _editor.SelectionColor = TextColor;
+            _editor.SelectionBackColor = BodyColor;
             _editor.SelectedText = text;
             EnterRenderMode();
             return;
         }
 
+        InsertPlainText(text);
+    }
+
+    private void InsertPlainText(string text)
+    {
+        if (_renderMode)
+        {
+            EnterEditMode();
+        }
+
+        _editor.SelectionFont = EditorFont;
+        _editor.SelectionColor = TextColor;
+        _editor.SelectionBackColor = BodyColor;
         _editor.SelectedText = text;
         _editor.ScrollToCaret();
+    }
+
+    private static bool ClipboardHasRichFormatting()
+    {
+        try
+        {
+            IDataObject? data = Clipboard.GetDataObject();
+            return data is not null &&
+                   (data.GetDataPresent(DataFormats.Rtf) || data.GetDataPresent(DataFormats.Html));
+        }
+        catch (ExternalException)
+        {
+            return false;
+        }
+        catch (ThreadStateException)
+        {
+            return false;
+        }
     }
 
     private static string? GetClipboardText()

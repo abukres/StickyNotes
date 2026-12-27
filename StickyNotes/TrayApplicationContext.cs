@@ -32,6 +32,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _closeAllItem.Click += (_, _) => CloseAllNotes();
         var supportItem = new ToolStripMenuItem("&Support");
         supportItem.Click += (_, _) => OpenSupport();
+        var helpItem = new ToolStripMenuItem("&Help");
+        helpItem.Click += (_, _) => HelpForm.ShowOrFocus();
         var exitItem = new ToolStripMenuItem("E&xit");
         exitItem.Click += (_, _) => ExitApplication();
 
@@ -42,6 +44,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _closeAllItem,
             new ToolStripSeparator(),
             supportItem,
+            helpItem,
             new ToolStripSeparator(),
             exitItem,
         });
@@ -129,7 +132,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         return new Point(x, y);
     }
 
-    private static void OpenSupport()
+    internal static void OpenSupport()
     {
         try
         {
@@ -152,6 +155,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void ExitApplication()
     {
         CloseAllNotes();
+        HelpForm.CloseActive();
         _notifyIcon.Visible = false;
         ExitThread();
     }

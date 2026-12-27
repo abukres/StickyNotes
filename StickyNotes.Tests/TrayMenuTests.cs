@@ -32,7 +32,9 @@ public class TrayMenuTests
         });
 
         Assert.Contains("Support", labels);
+        Assert.Contains("Help", labels);
         Assert.Contains("New note (Alt+N)", labels);
+        Assert.True(Array.IndexOf(labels, "Help") > Array.IndexOf(labels, "Support"));
         Assert.Equal("https://github.com/abukres/StickyNotes", TrayApplicationContext.SupportUrl);
     }
 }
