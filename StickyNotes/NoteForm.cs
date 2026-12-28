@@ -1,14 +1,16 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Text;
 using StickyNotes.Markdown;
 
 namespace StickyNotes;
 
 /// <summary>
 /// A single sticky note window: borderless and resizable, it remembers its size,
-/// pastes plain text with Ctrl+V, and pastes formatted content with Ctrl+Q.
+/// pastes plain text or images with Ctrl+V, and pastes formatted content with Ctrl+Q.
 /// </summary>
 internal sealed class NoteForm : Form
 {
@@ -33,6 +35,13 @@ internal sealed class NoteForm : Form
     private const int LogicalMinWidth = 220;
     private const int LogicalMinHeight = 200;
     private const int LogicalCloseGlyphSize = 11;
+    private const int ClipboardRetryCount = 5;
+    private const int ClipboardRetryDelayMs = 20;
+    private const int MaxPictureGoalTwips = 32767;
+    private const int BitmapFileHeaderSize = 14;
+    private const int BitmapInfoHeaderSize = 40;
+    private const string PngClipboardFormat = "PNG";
+    private const string DibV5ClipboardFormat = "Format17";
     private const float LogicalCloseGlyphPenWidth = 2.2f;
     private const int LogicalGripDotSize = 2;
     private const int LogicalGripDotStep = 3;
@@ -598,6 +607,8 @@ internal sealed class NoteForm : Form
 
     private void PasteFromClipboard()
     {
+        if (TryPasteClipboardImage()) return;
+
         string? text = GetClipboardText();
         if (string.IsNullOrEmpty(text)) return;
         InsertPlainText(NormalizeNewlines(text));
@@ -605,6 +616,8 @@ internal sealed class NoteForm : Form
 
     private void PasteFromClipboardWithFormatting()
     {
+        if (TryPasteClipboardImage()) return;
+
         if (ClipboardHasRichFormatting())
         {
             if (_renderMode)
@@ -618,6 +631,7 @@ internal sealed class NoteForm : Form
 
         string? text = GetClipboardText();
         if (string.IsNullOrEmpty(text)) return;
+
         text = NormalizeNewlines(text);
 
         if (MarkdownDetector.LooksLikeMarkdown(text))
@@ -655,37 +669,326 @@ internal sealed class NoteForm : Form
         _editor.ScrollToCaret();
     }
 
-    private static bool ClipboardHasRichFormatting()
+    private bool TryPasteClipboardImage()
+    {
+        using Image? image = GetClipboardImage();
+        if (image is null) return false;
+
+        Size displaySize = GetImageDisplaySize(image.Size);
+        string? rtf = BuildImageRtf(image, displaySize);
+        if (rtf is null) return false;
+
+        if (_renderMode)
+        {
+            EnterEditMode();
+        }
+
+        _editor.SelectionFont = EditorFont;
+        _editor.SelectionColor = TextColor;
+        _editor.SelectionBackColor = BodyColor;
+        _editor.SelectedRtf = rtf;
+        if (!PictureInsertedAtCaret()) return false;
+
+        _editor.ScrollToCaret();
+        ResizeNoteForImage(displaySize);
+        return true;
+    }
+
+    private bool PictureInsertedAtCaret()
+    {
+        int caret = _editor.SelectionStart;
+        if (caret <= 0) return false;
+
+        _editor.Select(caret - 1, 1);
+        bool inserted = _editor.SelectedRtf.Contains("\\pict", StringComparison.Ordinal);
+        _editor.Select(caret, 0);
+        return inserted;
+    }
+
+    private Size GetImageDisplaySize(Size imageSize)
+    {
+        int inset = Scale(LogicalEditorInset);
+        int top = TitleBarHeight + Scale(LogicalEditorTopGap);
+        Rectangle area = Screen.FromControl(this).WorkingArea;
+        // RichEdit silently drops pictures whose twip goal exceeds a signed 16-bit value.
+        int maxGoalPixels = Math.Max(1, MaxPictureGoalTwips * DeviceDpi / 1440);
+        int maxWidth = Math.Max(1, Math.Min(area.Width - inset * 2, maxGoalPixels));
+        int maxHeight = Math.Max(1, Math.Min(area.Height - top - inset, maxGoalPixels));
+
+        double scale = Math.Min(1.0, Math.Min((double)maxWidth / imageSize.Width, (double)maxHeight / imageSize.Height));
+        return new Size(
+            Math.Clamp((int)Math.Round(imageSize.Width * scale), 1, maxWidth),
+            Math.Clamp((int)Math.Round(imageSize.Height * scale), 1, maxHeight));
+    }
+
+    private void ResizeNoteForImage(Size imageSize)
+    {
+        int inset = Scale(LogicalEditorInset);
+        int top = TitleBarHeight + Scale(LogicalEditorTopGap);
+        int desiredWidth = imageSize.Width + inset * 2;
+        int desiredHeight = imageSize.Height + top + inset;
+
+        Rectangle area = Screen.FromControl(this).WorkingArea;
+        int minWidth = MinimumSize.Width;
+        int minHeight = MinimumSize.Height;
+        int maxWidth = Math.Max(minWidth, area.Width);
+        int maxHeight = Math.Max(minHeight, area.Height);
+        Size = new Size(
+            Math.Clamp(desiredWidth, minWidth, maxWidth),
+            Math.Clamp(desiredHeight, minHeight, maxHeight));
+        PersistSize();
+    }
+
+    private string? BuildImageRtf(Image image, Size displaySize)
+    {
+        Bitmap? scaled = null;
+        try
+        {
+            Image picture = image;
+            if (image.Width > displaySize.Width || image.Height > displaySize.Height)
+            {
+                scaled = ResizeImage(image, displaySize);
+                picture = scaled;
+            }
+
+            using var stream = new MemoryStream();
+            picture.Save(stream, ImageFormat.Png);
+            byte[] bytes = stream.ToArray();
+
+            var builder = new StringBuilder(bytes.Length * 2 + 96);
+            builder.Append("{\\rtf1\\ansi\\deff0{\\pict\\pngblip\\picw")
+                .Append(picture.Width)
+                .Append("\\pich").Append(picture.Height)
+                .Append("\\picwgoal").Append(TwipsForPixels(displaySize.Width))
+                .Append("\\pichgoal").Append(TwipsForPixels(displaySize.Height))
+                .Append(' ');
+            foreach (byte value in bytes)
+            {
+                builder.Append(value.ToString("x2"));
+            }
+
+            builder.Append("}}");
+            return builder.ToString();
+        }
+        catch (Exception ex) when (ex is ExternalException or InvalidOperationException or NotSupportedException or ArgumentException or OutOfMemoryException)
+        {
+            return null;
+        }
+        finally
+        {
+            scaled?.Dispose();
+        }
+    }
+
+    private static Bitmap ResizeImage(Image image, Size size)
+    {
+        var result = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+        try
+        {
+            using var graphics = Graphics.FromImage(result);
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            graphics.CompositingQuality = CompositingQuality.HighQuality;
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            graphics.SmoothingMode = SmoothingMode.HighQuality;
+            using var attributes = new ImageAttributes();
+            attributes.SetWrapMode(WrapMode.TileFlipXY);
+            graphics.DrawImage(
+                image,
+                new Rectangle(0, 0, size.Width, size.Height),
+                0,
+                0,
+                image.Width,
+                image.Height,
+                GraphicsUnit.Pixel,
+                attributes);
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+    }
+
+    private int TwipsForPixels(int pixels) =>
+        Math.Clamp((int)Math.Round(pixels * 1440.0 / DeviceDpi, MidpointRounding.AwayFromZero), 1, MaxPictureGoalTwips);
+
+    private static Image? GetClipboardImage()
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                IDataObject? data = Clipboard.GetDataObject();
+                if (data is null) return null;
+
+                Image? image = TryLoadPngImage(data) ?? TryLoadDibImage(data);
+                if (image is not null) return image;
+                return data.GetDataPresent(DataFormats.Bitmap)
+                    ? data.GetData(DataFormats.Bitmap, true) as Image
+                    : null;
+            }
+            catch (ExternalException)
+            {
+                if (attempt >= ClipboardRetryCount) return null;
+                Thread.Sleep(ClipboardRetryDelayMs);
+            }
+            catch (ThreadStateException)
+            {
+                return null;
+            }
+        }
+    }
+
+    private static Image? TryLoadPngImage(IDataObject data)
     {
         try
         {
-            IDataObject? data = Clipboard.GetDataObject();
-            return data is not null &&
-                   (data.GetDataPresent(DataFormats.Rtf) || data.GetDataPresent(DataFormats.Html));
+            if (!data.GetDataPresent(PngClipboardFormat)) return null;
+            byte[]? bytes = ReadClipboardBytes(data.GetData(PngClipboardFormat));
+            if (bytes is null || bytes.Length == 0) return null;
+
+            using var stream = new MemoryStream(bytes, writable: false);
+            using Image decoded = Image.FromStream(stream);
+            return new Bitmap(decoded);
         }
-        catch (ExternalException)
+        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException or NotSupportedException or OutOfMemoryException)
         {
-            return false;
+            return null;
         }
-        catch (ThreadStateException)
+    }
+
+    private static Image? TryLoadDibImage(IDataObject data)
+    {
+        try
         {
-            return false;
+            object? value = null;
+            if (data.GetDataPresent(DataFormats.Dib))
+            {
+                value = data.GetData(DataFormats.Dib);
+            }
+            else if (data.GetDataPresent(DibV5ClipboardFormat))
+            {
+                value = data.GetData(DibV5ClipboardFormat);
+            }
+
+            byte[]? bytes = ReadClipboardBytes(value);
+            return bytes is null ? null : DecodeDib(bytes);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException or NotSupportedException or OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    private static Bitmap? DecodeDib(byte[] dib)
+    {
+        if (dib.Length < BitmapInfoHeaderSize) return null;
+        int headerSize = BitConverter.ToInt32(dib, 0);
+        if (headerSize < BitmapInfoHeaderSize || headerSize > dib.Length) return null;
+
+        int width = BitConverter.ToInt32(dib, 4);
+        int rawHeight = BitConverter.ToInt32(dib, 8);
+        short bitCount = BitConverter.ToInt16(dib, 14);
+        int compression = BitConverter.ToInt32(dib, 16);
+        int colorsUsed = BitConverter.ToInt32(dib, 32);
+        if (width <= 0 || rawHeight == 0 || rawHeight == int.MinValue) return null;
+        if (bitCount is not (1 or 4 or 8 or 16 or 24 or 32)) return null;
+        if (compression is not (0 or 3 or 6)) return null;
+
+        int maskBytes = compression switch
+        {
+            3 when headerSize == BitmapInfoHeaderSize => 12,
+            6 when headerSize == BitmapInfoHeaderSize => 16,
+            _ => 0,
+        };
+        int paletteEntries = bitCount <= 8
+            ? (colorsUsed > 0 ? Math.Min(colorsUsed, 1 << bitCount) : 1 << bitCount)
+            : 0;
+        int pixelOffset = BitmapFileHeaderSize + headerSize + maskBytes + paletteEntries * 4;
+        if (pixelOffset > BitmapFileHeaderSize + dib.Length) return null;
+
+        var file = new byte[BitmapFileHeaderSize + dib.Length];
+        file[0] = (byte)'B';
+        file[1] = (byte)'M';
+        WriteInt32(file, 2, file.Length);
+        WriteInt32(file, 10, pixelOffset);
+        Buffer.BlockCopy(dib, 0, file, BitmapFileHeaderSize, dib.Length);
+
+        try
+        {
+            using var stream = new MemoryStream(file, writable: false);
+            using Image image = Image.FromStream(stream);
+            return new Bitmap(image);
+        }
+        catch (Exception ex) when (ex is ArgumentException or ExternalException or IOException or InvalidOperationException or NotSupportedException or OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    private static byte[]? ReadClipboardBytes(object? value)
+    {
+        if (value is byte[] bytes) return bytes;
+        if (value is not Stream stream) return null;
+
+        using (stream)
+        {
+            if (stream.CanSeek) stream.Position = 0;
+            using var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            return copy.ToArray();
+        }
+    }
+
+    private static void WriteInt32(byte[] buffer, int offset, int value)
+    {
+        buffer[offset] = (byte)value;
+        buffer[offset + 1] = (byte)(value >> 8);
+        buffer[offset + 2] = (byte)(value >> 16);
+        buffer[offset + 3] = (byte)(value >> 24);
+    }
+
+    private static bool ClipboardHasRichFormatting()
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                IDataObject? data = Clipboard.GetDataObject();
+                return data is not null &&
+                       (data.GetDataPresent(DataFormats.Rtf) || data.GetDataPresent(DataFormats.Html));
+            }
+            catch (ExternalException)
+            {
+                if (attempt >= ClipboardRetryCount) return false;
+                Thread.Sleep(ClipboardRetryDelayMs);
+            }
+            catch (ThreadStateException)
+            {
+                return false;
+            }
         }
     }
 
     private static string? GetClipboardText()
     {
-        try
+        for (int attempt = 0; ; attempt++)
         {
-            return Clipboard.ContainsText() ? Clipboard.GetText() : null;
-        }
-        catch (ExternalException)
-        {
-            return null;
-        }
-        catch (ThreadStateException)
-        {
-            return null;
+            try
+            {
+                return Clipboard.ContainsText() ? Clipboard.GetText() : null;
+            }
+            catch (ExternalException)
+            {
+                if (attempt >= ClipboardRetryCount) return null;
+                Thread.Sleep(ClipboardRetryDelayMs);
+            }
+            catch (ThreadStateException)
+            {
+                return null;
+            }
         }
     }
 

@@ -17,7 +17,7 @@ internal sealed class HelpForm : Form
         ("Ctrl+N", "Open a new note"),
         ("Alt+T", "Toggle always on top"),
         ("Ctrl+E", "Toggle between rendered Markdown and raw Markdown editing"),
-        ("Ctrl+V", "Paste as plain text (removes formatting)"),
+        ("Ctrl+V", "Paste as plain text (removes formatting) or an image"),
         ("Ctrl+Q", "Paste with formatting"),
         ("Ctrl+C", "Copy selected text"),
         ("Ctrl+X", "Cut selected text"),
